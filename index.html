@@ -1,0 +1,1883 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SB Experience Showdown</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!--
+      Rosebud defaults disable accidental selection, context menus, tap highlights,
+      and native dragging during gameplay while preserving text editing. Most games
+      need no customization.
+    -->
+    <link rel="stylesheet" href="./rosebud-game-defaults.css" />
+    <script src="./rosebud-game-defaults.js" defer></script>
+    <script type="importmap">
+      {
+        "imports": {
+          "state": "./state.js",
+          "assets": "./assetLoader.js",
+          "input": "./input.js"
+        }
+      }
+    </script>
+    <style>
+      :root {
+        --navy-900: #0a1424;
+        --navy-800: #0e1c33;
+        --navy-700: #13294b;
+        --navy-600: #1b3a63;
+        --navy-500: #244a7a;
+        --sky: #4db8ff;
+        --sky-bright: #7fd0ff;
+        --ink: #e8f1fb;
+        --muted: #8ea6c4;
+        --line: rgba(120, 170, 220, 0.22);
+        /* Single global interface typeface — Chakra Petch, with a safe system
+           fallback if the external font fails to load. --pixel is kept as an
+           alias so every existing var(--pixel) reference now also renders in
+           Chakra Petch without touching each declaration. */
+        --ui-font: 'Chakra Petch', system-ui, sans-serif;
+        --pixel: 'Chakra Petch', system-ui, sans-serif;
+        --hud-border: #5aa6e6;
+        --hud-border-dim: #2f5580;
+        /* Reference-matched cyan HUD accents */
+        --cyan-line: #268fc4;
+        --cyan-edge: #205d87;
+        --cyan-hi: #7cecff;
+        --cyan-label: #56d5ff;
+
+        /* ---- Shared STATUS palette --------------------------------------
+           One source of truth for status colours across the HUD, bay cards,
+           SOP checklist, AND the canvas PopupManager categories, so the whole
+           UI speaks one visual language. The four status roles map 1:1 to the
+           PopupManager categories (boost / success / warning / info).       */
+        --status-boost:   #ffd23f;  /* team-boost gold  (PopupManager 'boost') */
+        --status-success: #7dffa3;  /* positive / go    (PopupManager 'success') */
+        --status-warning: #ff6b6b;  /* blocked / fail   (PopupManager 'warning') */
+        --status-info:    #7fd0ff;  /* neutral / working (PopupManager 'info'/working) */
+        --status-money:   #7ee081;  /* earnings green */
+        --status-caution: #f2a35a;  /* held / attention amber */
+        --status-panel:   #0d1d34;  /* shared card/panel background */
+        --status-panel-hi:#13294b;  /* raised chip background */
+        --status-shadow:  rgba(5,16,25,0.7); /* shared drop-shadow ink */
+
+        /* ---- Premium automotive-service dashboard palette ----------------
+           Translated from the brand reference screenshots: a deep navy base,
+           steel-blue secondary panels, cool light-gray hairlines, and an
+           off-white text family. Used by the redesigned HUD + bay cards so the
+           whole interface reads as one clean branded service dashboard rather
+           than a glowy arcade HUD. */
+        --svc-navy:      #0b1f38;  /* deep navy base bar */
+        --svc-navy-2:    #0e2542;  /* slightly lifted navy */
+        --svc-steel:     #47617c;  /* steel-blue secondary panel (ref cards) */
+        --svc-steel-2:   #3d566f;  /* steel-blue, darker edge */
+        --svc-steel-hi:  #5c7897;  /* steel-blue header band */
+        --svc-line:      rgba(196, 214, 232, 0.22); /* cool light-gray hairline */
+        --svc-line-hi:   rgba(210, 226, 240, 0.42); /* stronger hairline */
+        --svc-off:       #f2f4f0;  /* off-white / bone text (ref headings) */
+        --svc-ink:       #dbe6f2;  /* cool light body text */
+        --svc-label:     #9fb4cb;  /* muted steel label text */
+      }
+
+      html, body, #game-container {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        background: #05090f;
+        overflow: hidden;
+      }
+      #game-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+      }
+      html, body {
+        font-family: var(--ui-font);
+      }
+      body {
+        touch-action: manipulation;
+        color: var(--ink);
+      }
+      button, input, select, textarea {
+        font-family: var(--ui-font);
+      }
+      canvas { display: block; background: #05090f; }
+
+      #ui-layer {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      /* ===================== MAIN MENU ===================== */
+      .menu-root {
+        position: absolute;
+        inset: 0;
+        pointer-events: auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: clamp(18px, 2.6vw, 40px);
+        box-sizing: border-box;
+      }
+      .menu-center {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: clamp(24px, 4vh, 48px);
+        width: min(560px, 92vw);
+      }
+
+      /* Solid navy backdrop — the clean brand surface (service-dashboard navy). */
+      .menu-scrim {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background:
+          radial-gradient(150% 120% at 50% 14%, #143154 0%, var(--svc-navy-2) 48%, var(--svc-navy) 100%);
+      }
+
+      /* --- Centered headline --- */
+      .headline {
+        margin: 0;
+        text-align: center;
+        font-weight: 900;
+        font-size: clamp(38px, 5.5vw, 76px);
+        line-height: 0.95;
+        letter-spacing: 1px;
+        color: var(--svc-off);
+        text-transform: uppercase;
+        text-shadow: 0 4px 20px rgba(0,0,0,0.5);
+      }
+      /* SHOWDOWN — restrained steel/light-blue, NOT electric cyan. */
+      .headline span { display: block; color: #9fc2e6; }
+
+      .hamburger {
+        position: absolute;
+        top: clamp(18px, 2.6vw, 40px);
+        right: clamp(18px, 2.6vw, 40px);
+        z-index: 6;
+        width: clamp(52px, 4vw, 60px);
+        height: clamp(52px, 4vw, 60px);
+        flex-shrink: 0;
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        border: 1px solid var(--svc-line);
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
+        pointer-events: auto;
+        transition: border-color 0.15s, background 0.15s, transform 0.08s;
+        box-shadow: 0 6px 18px rgba(0,0,0,0.4);
+      }
+      .hamburger:hover, .hamburger:focus-visible {
+        border-color: var(--svc-line-hi);
+        background: linear-gradient(180deg, var(--svc-steel-hi), var(--svc-steel));
+        outline: none;
+      }
+      .hamburger:active { transform: scale(0.94); }
+      .hamburger div {
+        width: 24px;
+        height: 3px;
+        border-radius: 2px;
+        background: var(--svc-off);
+      }
+
+      /* --- Nav panel: one connected navy service-card panel with hairlines --- */
+      .nav-panel {
+        display: flex;
+        flex-direction: column;
+        z-index: 5;
+        width: 100%;
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line-hi);
+        border-radius: 14px;
+        box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+        overflow: hidden;
+      }
+      .nav-card {
+        display: flex;
+        align-items: center;
+        gap: clamp(16px, 1.4vw, 22px);
+        padding: clamp(18px, 2vh, 28px) clamp(20px, 1.6vw, 28px);
+        background: transparent;
+        border: none;
+        border-left: 4px solid transparent;
+        cursor: pointer;
+        text-align: left;
+        color: var(--svc-ink);
+        transition: background 0.16s, border-color 0.16s;
+        position: relative;
+      }
+      .nav-card + .nav-card {
+        border-top: 1px solid var(--svc-line);
+      }
+      .nav-card:hover {
+        background: rgba(92,120,151,0.16);
+      }
+      .nav-card:active { background: rgba(92,120,151,0.24); }
+      .nav-card.selected {
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        border-left-color: #9fc2e6;
+      }
+      .nav-card:focus-visible {
+        outline: none;
+        background: rgba(92,120,151,0.22);
+        box-shadow: inset 0 0 0 2px var(--svc-line-hi);
+      }
+      .nav-icon {
+        width: clamp(52px, 4.2vw, 66px);
+        height: clamp(52px, 4.2vw, 66px);
+        border-radius: 50%;
+        background: rgba(159,194,230,0.14);
+        border: 1px solid var(--svc-line-hi);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        color: var(--svc-off);
+        transition: background 0.16s, transform 0.16s;
+      }
+      .nav-card.selected .nav-icon {
+        background: rgba(11,31,56,0.55);
+        border-color: #9fc2e6;
+        transform: scale(1.04);
+      }
+      .nav-icon svg { width: 50%; height: 50%; }
+      .nav-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+      .nav-title {
+        font-size: clamp(17px, 1.5vw, 24px);
+        font-weight: 900;
+        letter-spacing: 0.5px;
+        color: var(--svc-off);
+      }
+      .nav-desc {
+        font-size: clamp(11px, 0.95vw, 14px);
+        color: var(--svc-label);
+        line-height: 1.3;
+        font-weight: 500;
+      }
+      .nav-card.selected .nav-desc { color: #dbe9f7; }
+
+      /* --- Slide-out hamburger drawer --- */
+      .drawer-backdrop {
+        position: absolute;
+        inset: 0;
+        background: rgba(4,9,16,0.6);
+        z-index: 20;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.2s;
+      }
+      .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+      .drawer {
+        position: absolute;
+        top: 0; right: 0; bottom: 0;
+        width: min(360px, 82vw);
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border-left: 1px solid var(--svc-line-hi);
+        transform: translateX(100%);
+        transition: transform 0.24s ease;
+        padding: clamp(20px, 3vw, 34px);
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .drawer.open { transform: translateX(0); }
+      .drawer-title {
+        font-weight: 900;
+        font-size: 20px;
+        letter-spacing: 1px;
+        margin-bottom: 14px;
+        color: var(--svc-off);
+      }
+      .drawer-item {
+        padding: 16px 14px;
+        border-radius: 10px;
+        font-weight: 700;
+        font-size: 15px;
+        color: var(--svc-ink);
+        cursor: pointer;
+        border: 1px solid var(--svc-line);
+        background: rgba(92,120,151,0.10);
+      }
+      .drawer-item:hover {
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        border-color: var(--svc-line-hi);
+        color: var(--svc-off);
+      }
+      .drawer-close {
+        margin-top: auto;
+        padding: 14px;
+        border-radius: 10px;
+        text-align: center;
+        font-weight: 800;
+        letter-spacing: 1px;
+        color: var(--svc-off);
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        border: 1px solid var(--svc-line-hi);
+        cursor: pointer;
+      }
+      .drawer-close:hover { background: linear-gradient(180deg, var(--svc-steel-hi), var(--svc-steel)); }
+
+      /* ===================== GAMEPLAY HUD (pixel-art) =====================
+         One cohesive navy control bar. Every chip shares the same navy family,
+         2px border, square (pixel) corners, and a consistent label/value stack.
+         Restrained pixel icons (CSS-drawn markers) replace emoji so the bar
+         stays crisp at every scale. */
+      /* Reference-matched: an 8-column responsive grid + a narrow menu cell, so
+         every stat card holds an even width instead of a loose flex row with a
+         large mid-gap. */
+      /* ---- Premium service-dashboard top bar ---------------------------
+         A single deep-navy base bar carrying an even grid of flat steel-blue
+         stat cards. Crisp square-ish corners, one thin cool hairline, small
+         blocky labels stacked over prominent values — the "branded service
+         dashboard" language from the reference, not a glowy arcade HUD. */
+      .hud-top {
+        position: absolute;
+        top: 0; left: 0; right: 0;
+        display: grid;
+        grid-template-columns: repeat(8, minmax(0, 1fr)) clamp(48px, 4vw, 64px);
+        align-items: stretch;
+        gap: clamp(6px, 0.7vw, 11px);
+        padding: clamp(9px, 0.85vw, 15px) clamp(12px, 1.3vw, 22px);
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border-bottom: 1px solid var(--svc-line-hi);
+        box-shadow: 0 6px 22px rgba(0,0,0,0.5);
+        z-index: 100;
+        pointer-events: auto;
+      }
+      .hud-stat {
+        position: relative;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: clamp(7px, 0.65vw, 11px);
+        padding: clamp(8px, 0.7vw, 12px) clamp(9px, 0.85vw, 15px);
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        border: 1px solid var(--svc-line);
+        border-radius: 7px;
+        box-shadow: 0 1px 0 rgba(255,255,255,0.06) inset, 0 2px 5px rgba(0,0,0,0.28);
+        overflow: hidden;
+      }
+      /* Subtle top-edge highlight — a thin off-white sheen (flat, not glowy). */
+      .hud-stat::after {
+        content: "";
+        position: absolute;
+        top: 0; left: 0; right: 0;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(242,244,240,0.32), transparent);
+        pointer-events: none;
+      }
+      /* Glyph icon — a calm off-white mark (flat, no cyan glow). Status cards
+         may tint via a modifier class. */
+      .hud-stat .hud-ico {
+        position: relative;
+        flex: 0 0 auto;
+        width: clamp(15px, 1.35vw, 22px);
+        height: clamp(15px, 1.35vw, 22px);
+        color: var(--svc-off);
+        opacity: 0.9;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .hud-stat .hud-ico svg { width: 100%; height: 100%; display: block; }
+      .hud-stat.i-nps   .hud-ico { color: #cfe0f2; }
+      .hud-stat.i-await .hud-ico { color: #f2cd8e; }
+      /* CSS tire icon for the Tire Rotations card. */
+      .tire-icon {
+        position: relative;
+        width: clamp(15px, 1.35vw, 20px);
+        height: clamp(15px, 1.35vw, 20px);
+        border: 3px dotted currentColor;
+        border-radius: 50%;
+        box-sizing: border-box;
+      }
+      .tire-icon::after {
+        content: "";
+        position: absolute;
+        inset: 4px;
+        border: 2px solid currentColor;
+        border-radius: 50%;
+      }
+      .hud-stat > .hud-body {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        min-width: 0;
+      }
+      .hud-k {
+        font-family: var(--ui-font);
+        font-size: clamp(8px, 0.55vw, 10px);
+        font-weight: 700;
+        letter-spacing: 1.4px;
+        line-height: 1.05;
+        color: var(--svc-label);
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      .hud-v {
+        font-family: var(--ui-font);
+        font-size: clamp(18px, 1.4vw, 28px);
+        font-weight: 700;
+        line-height: 1;
+        color: var(--svc-off);
+        text-shadow: 0 1px 2px rgba(0,0,0,0.35);
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: "tnum" 1;
+        white-space: nowrap;
+      }
+      .hud-v.good { color: #a8e6b6; }
+      .hud-v.warn { color: #f2cd8e; }
+      .hud-v.bad { color: #f4a3a3; }
+      .hud-v.money { color: #a8e6b6; }
+      /* Bay-flow glyph readout (■/□/!) — monospace-ish, brand light-blue. */
+      .hud-v.flow { letter-spacing: 3px; color: #cfe0f2; }
+      /* DRIVE OFFS card flashes red briefly when a car is lost. */
+      .hud-v.flash { color: #ff6b6b; animation: hudFlash 0.5s ease-out; }
+      @keyframes hudFlash {
+        0% { transform: scale(1.35); color: #ff5252; text-shadow: 0 0 12px rgba(255,80,80,0.8); }
+        100% { transform: scale(1); }
+      }
+      /* ×2 multiplier chip on the POINTS card — hidden unless a fist bump is live. */
+      .hud-mult {
+        display: none;
+        margin-top: 3px;
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.6vw, 12px);
+        font-weight: 800;
+        color: #10131a;
+        background: linear-gradient(180deg, #ffe08a, #f2b53a);
+        padding: 1px 6px;
+        border-radius: 6px;
+        width: max-content;
+        box-shadow: 0 0 10px rgba(255,200,80,0.6);
+      }
+      .hud-mult.on { display: block; animation: multPulse 0.7s ease-in-out infinite alternate; }
+      @keyframes multPulse { from { transform: scale(1); } to { transform: scale(1.12); } }
+      .hud-stat.i-score  .hud-ico { color: #ffe08a; }
+      .hud-stat.i-google .hud-ico { color: #cfe0f2; }
+      .hud-stat.i-driveoff .hud-ico { color: #f4a3a3; }
+      .hud-stat.i-flow   .hud-ico { color: #9fc2e6; }
+
+      /* ---- FIST-BUMP BIG-EVENT ENERGIZED HEADER ---------------------------- */
+      .fist-header {
+        position: absolute;
+        top: calc(var(--hud-top-h, 74px) + 8px);
+        left: 50%;
+        transform: translate(-50%, -14px);
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 8px 20px;
+        border-radius: 14px;
+        background: linear-gradient(100deg, rgba(18,10,40,0.94), rgba(40,14,70,0.94));
+        border: 1.5px solid rgba(255,210,110,0.7);
+        box-shadow: 0 6px 26px rgba(120,40,180,0.5), 0 0 18px rgba(255,200,90,0.35) inset;
+        color: #fff;
+        font-family: var(--ui-font);
+        opacity: 0;
+        pointer-events: none;
+        z-index: 40;
+        transition: opacity 0.35s ease, transform 0.35s ease;
+        white-space: nowrap;
+      }
+      .fist-header.on { opacity: 1; transform: translate(-50%, 0); animation: fistHeaderGlow 1.1s ease-in-out infinite alternate; }
+      @keyframes fistHeaderGlow {
+        from { box-shadow: 0 6px 26px rgba(120,40,180,0.5), 0 0 14px rgba(255,200,90,0.3) inset; }
+        to   { box-shadow: 0 6px 30px rgba(180,60,220,0.7), 0 0 24px rgba(255,220,120,0.55) inset; }
+      }
+      .fist-header-glyph { width: 26px; height: 20px; color: #ffd66b; }
+      .fist-header-glyph svg { width: 100%; height: 100%; }
+      .fist-header-text { font-weight: 800; font-size: clamp(12px, 1vw, 17px); letter-spacing: 0.5px; }
+      .fist-header-mult {
+        font-weight: 900; font-size: clamp(12px, 1vw, 16px);
+        color: #10131a; background: linear-gradient(180deg, #ffe08a, #f2b53a);
+        padding: 2px 9px; border-radius: 8px;
+      }
+      .fist-header-bar {
+        position: relative; width: clamp(70px, 8vw, 130px); height: 6px;
+        background: rgba(255,255,255,0.18); border-radius: 4px; overflow: hidden;
+      }
+      .fist-header-fill {
+        position: absolute; inset: 0; width: 100%;
+        background: linear-gradient(90deg, #ffd66b, #ff8ae0);
+        transition: width 0.12s linear;
+      }
+      /* Whole-HUD energized accent while a fist bump is active. */
+      .fist-energized .hud-top { box-shadow: 0 0 0 2px rgba(255,200,100,0.25) inset, 0 6px 20px rgba(140,50,180,0.35); }
+      .hud-sub {
+        display: block;
+        margin-top: 4px;
+        font-family: var(--ui-font);
+        font-size: clamp(7px, 0.48vw, 9px);
+        font-weight: 600;
+        letter-spacing: 1.4px;
+        color: rgba(159,180,203,0.75);
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+      .hud-burger {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        gap: 4px;
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        border: 1px solid var(--svc-line);
+        border-radius: 7px;
+        box-shadow: 0 1px 0 rgba(255,255,255,0.06) inset, 0 2px 5px rgba(0,0,0,0.28);
+        cursor: pointer;
+        transition: border-color 0.12s, background 0.12s;
+      }
+      .hud-burger:hover, .hud-burger:focus-visible { border-color: var(--svc-line-hi); background: linear-gradient(180deg, var(--svc-steel-hi), var(--svc-steel)); outline: none; }
+      .hud-burger div { width: 18px; height: 2px; border-radius: 1px; background: var(--svc-off); }
+      /* Narrow-width tightening: shrink sublabels, then hide TODAY below ~1250px
+         so the two service counters stay readable without wrapping. */
+      @media (max-width: 1500px) {
+        .hud-k { letter-spacing: 0.8px; }
+      }
+      @media (max-width: 1250px) {
+        .hud-sub { display: none; }
+        .hud-top { gap: clamp(4px, 0.5vw, 7px); padding: 6px clamp(8px, 0.9vw, 14px); }
+        .hud-stat { gap: 5px; padding: 6px clamp(6px, 0.7vw, 10px); }
+      }
+
+      /* Bay control TAB STACK — vertically stacked, right-side anchored column.
+         Sits in the lower-right band BELOW the building/lobby and ABOVE the
+         bottom-right fist-bumps: bottom-anchored and lifted just clear of the
+         fist-bump cluster so each bay box lands in its own right-side slot
+         without covering the lobby/office or the fist-bump tap targets. */
+      .bay-tabs {
+        position: absolute;
+        top: auto;
+        right: clamp(8px, 1vw, 16px);
+        left: auto;
+        bottom: clamp(84px, 11vh, 120px);
+        transform: none;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: clamp(8px, 1.4vh, 16px);
+        z-index: 100;
+        pointer-events: auto;
+      }
+      /* ---- Premium right-rail bay service tile ------------------------------
+         Restyled to match the reference "service card": a steel-blue header
+         band (dot + BAY N + STATUS + collapse chevron) over an off-white-toned
+         navy body (current work + progress + VIEW MORE footer). Clean square-
+         ish corners, one cool hairline, no cyan glow. Expanded cards keep
+         fixed-height inner regions so BAY 1/2/3 stay aligned; a `.collapsed`
+         card shrinks to the header band only and the column reflows cleanly. */
+      .bay-tab {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        width: clamp(190px, 17.5vw, 228px);
+        box-sizing: border-box;
+        padding: 0;
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line);
+        border-radius: 9px;
+        overflow: hidden;
+        cursor: pointer;
+        transition: border-color 0.12s ease, box-shadow 0.12s ease;
+        box-shadow: 0 3px 10px rgba(0,0,0,0.32);
+      }
+      .bay-tab:hover, .bay-tab:focus-visible { border-color: var(--svc-line-hi); outline: none; }
+      .bay-tab.busy { border-color: rgba(210,226,240,0.36); }
+      .bay-tab.open {
+        border-color: var(--svc-line-hi);
+        box-shadow: 0 3px 14px rgba(0,0,0,0.42), 0 0 0 1px var(--svc-line-hi) inset;
+      }
+
+      /* HEADER BAND (steel-blue): dot + BAY N ........ STATE + collapse chevron.
+         This band is the card's persistent, always-visible identity strip. */
+      .bay-card-head {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        flex: 0 0 auto;
+        padding: 0 10px 0 12px;
+        background: linear-gradient(180deg, var(--svc-steel-hi), var(--svc-steel-2));
+        border-bottom: 1px solid var(--svc-line);
+      }
+      /* BOOSTED pill — appears only while this bay's team boost is live. It is
+         absolutely positioned (centered over the header band) so it never
+         resizes or reflows the fixed-size card. Cool brand light-blue, gently
+         pulsing to match the fist-bump capsules. */
+      .bay-card-boost {
+        position: absolute;
+        left: 50%;
+        top: -1px;
+        transform: translateX(-50%) scale(0.85);
+        z-index: 3;
+        pointer-events: none;
+        display: none;
+        padding: 2px 7px;
+        border-radius: 0 0 6px 6px;
+        font-family: var(--ui-font);
+        font-size: clamp(8px, 0.55vw, 10px);
+        font-weight: 800;
+        letter-spacing: 1.2px;
+        color: #06121f;
+        background: linear-gradient(180deg, #bfe0ff, #9fc2e6);
+        border: 1px solid var(--svc-line-hi);
+        border-top: none;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+        opacity: 0;
+      }
+      .bay-card-boost.on {
+        display: block;
+        animation: bayBoostBadge 1.1s ease-in-out infinite;
+      }
+      @keyframes bayBoostBadge {
+        0%, 100% { opacity: 0.82; transform: translateX(-50%) scale(0.85); }
+        50%      { opacity: 1;    transform: translateX(-50%) scale(0.92); }
+      }
+      /* Collapsed cards drop the header band's inner content but keep the pill
+         readable; when collapsed we tuck it to the right edge so it never
+         overlaps the BAY name/chevron on the single-line header. */
+      .bay-card.collapsed .bay-card-boost {
+        left: auto;
+        right: 30px;
+        transform: none;
+      }
+      .bay-card.collapsed .bay-card-boost.on {
+        animation: bayBoostBadgeRight 1.1s ease-in-out infinite;
+      }
+      @keyframes bayBoostBadgeRight {
+        0%, 100% { opacity: 0.82; }
+        50%      { opacity: 1; }
+      }
+      .bay-card-name {
+        font-family: var(--ui-font);
+        font-size: clamp(13px, 1vw, 16px);
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        color: var(--svc-off);
+        text-shadow: 0 1px 1px rgba(0,0,0,0.3);
+      }
+      .bay-card-state {
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.6vw, 11px);
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        color: #b7f0c4;   /* idle/ready = green (default) */
+        margin-left: auto;
+        text-align: right;
+        white-space: nowrap;
+        text-shadow: 0 1px 1px rgba(0,0,0,0.3);
+      }
+      .bay-card-state.idle    { color: #b7f0c4; }
+      .bay-card-state.active  { color: #d6ecff; }
+      .bay-card-state.prep    { color: #ffd9a8; }
+      .bay-card-state.blocked {
+        color: #ffb3b3;
+        animation: rushpulse 0.5s steps(2, end) infinite;
+      }
+
+      /* TSB acknowledgement-lifecycle status chip (spec item 19) — a small,
+         dedicated banner inside the bay card body, distinct from the normal
+         STATE word so it's never mistaken for ordinary bay progress. Hidden
+         entirely (display:none) for every non-TSB bay. */
+      .bay-card-tsb {
+        display: none;
+        font-family: var(--ui-font);
+        font-size: clamp(8px, 0.6vw, 10px);
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        text-align: center;
+        padding: 3px 6px;
+        border-radius: 4px;
+        text-transform: uppercase;
+      }
+      .bay-card-tsb.urgent {
+        display: block;
+        color: #fff8ea;
+        background: rgba(190, 20, 20, 0.85);
+        border: 1px solid rgba(255,140,140,0.6);
+        animation: rushpulse 0.5s steps(2, end) infinite;
+      }
+      .bay-card-tsb.good {
+        display: block;
+        color: #f2fff6;
+        background: rgba(20, 140, 70, 0.82);
+        border: 1px solid rgba(150,255,190,0.5);
+      }
+      .bay-card-tsb.claim {
+        display: block;
+        color: #fff0ee;
+        background: rgba(150, 20, 20, 0.82);
+        border: 1px solid rgba(255,140,140,0.5);
+      }
+
+      /* Collapse / minimize chevron — a small square button in the header band.
+         Rotates to point up when the card is collapsed (indicating "expand"). */
+      .bay-card-collapse {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        margin-left: 2px;
+        border-radius: 5px;
+        border: 1px solid var(--svc-line);
+        background: rgba(255,255,255,0.06);
+        color: var(--svc-off);
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease;
+      }
+      .bay-card-collapse:hover, .bay-card-collapse:focus-visible {
+        background: rgba(255,255,255,0.16);
+        border-color: var(--svc-line-hi);
+        outline: none;
+      }
+      .bay-card-chevron {
+        font-size: 15px;
+        line-height: 1;
+        font-weight: 700;
+        transform: translateY(-1px);
+        transition: transform 0.14s ease;
+      }
+      .bay-tab.collapsed .bay-card-chevron { transform: translateY(1px) rotate(180deg); }
+
+      /* Collapsible BODY wrapper — everything below the header band. Hidden
+         entirely when the card is minimized, leaving a clean header-only tile. */
+      .bay-card-body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 9px 12px 0 12px;
+      }
+      .bay-tab.collapsed .bay-card-body { display: none; }
+
+      /* CURRENT WORK AREA (fixed height, up to two lines, controlled ellipsis).
+         Height is reserved for step line + a two-line clamped task label so the
+         card never resizes; overflow is ellipsized (full text via VIEW MORE). */
+      .bay-card-work {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        height: 46px;
+        flex: 0 0 auto;
+        overflow: hidden;
+      }
+      .bay-card-step {
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.62vw, 11px);
+        font-weight: 700;
+        letter-spacing: 0.6px;
+        text-transform: uppercase;
+        color: var(--svc-label);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bay-card-task {
+        font-family: var(--ui-font);
+        font-size: clamp(10px, 0.68vw, 12px);
+        font-weight: 600;
+        line-height: 1.2;
+        color: var(--svc-ink);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;         /* max two lines, then ellipsis */
+        line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+
+      /* PROGRESS AREA (fixed height): bar + % (blank when no real data). */
+      .bay-card-prog {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 12px;
+        flex: 0 0 auto;
+      }
+      .bay-card-pct {
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.6vw, 11px);
+        font-weight: 700;
+        color: var(--svc-off);
+        min-width: 30px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      /* Inline progress meter — a calm flat steel track + off-white fill. */
+      .bay-tab-mini {
+        height: 6px;
+        flex: 1 1 auto;
+        background: rgba(0,0,0,0.35);
+        border: 1px solid var(--svc-line);
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      .bay-tab-mini-fill {
+        height: 100%;
+        width: 0%;
+        background: var(--svc-steel-hi);
+        transition: width 0.18s linear;
+      }
+      .bay-tab-mini-fill.active  { background: #7fb0e6; }
+      .bay-tab-mini-fill.wait    { background: #86d69a; }
+      .bay-tab-mini-fill.prep    { background: #e6b877; }
+      .bay-tab-mini-fill.blocked { background: #e68a8a; }
+
+      /* VIEW MORE FOOTER: a thin cool divider + a calm off-white control. */
+      .bay-card-more {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 5px;
+        height: 28px;
+        flex: 0 0 auto;
+        margin: 2px -12px 0 -12px;      /* full-width footer within the body */
+        padding: 0 12px;
+        border-top: 1px solid var(--svc-line);
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.62vw, 11px);
+        font-weight: 700;
+        letter-spacing: 1.1px;
+        color: var(--svc-ink);
+        cursor: pointer;
+        user-select: none;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+      .bay-card-more:hover,
+      .bay-card-more:focus-visible {
+        background: rgba(255,255,255,0.08);
+        color: var(--svc-off);
+        outline: none;
+      }
+      .bay-card-more:active { background: rgba(255,255,255,0.14); }
+      .bay-card-more-chevron {
+        font-size: clamp(13px, 0.85vw, 16px);
+        line-height: 1;
+        transform: translateY(-1px);
+        color: var(--svc-label);
+      }
+      /* When this bay's detail is open, the control reads as an active toggle. */
+      .bay-tab.open .bay-card-more { color: var(--svc-off); background: rgba(255,255,255,0.06); }
+
+      .bay-tab.needs-action {
+        border-color: rgba(134,214,154,0.7);
+        box-shadow: 0 3px 10px rgba(0,0,0,0.32), 0 0 0 1px rgba(134,214,154,0.35) inset;
+      }
+
+      /* ---- Color-coded critical-event PULSES on the whole tab ----------------
+         A soft glow-ring flashes so an at-a-glance scan of the strip surfaces
+         which bay needs attention. One pulse class is applied at a time. Each
+         keeps its own border color and a pulsing box-shadow ring. */
+      .bay-tab.pulse-action {
+        border-color: rgba(134,214,154,0.85);
+        animation: tabPulseAction 0.85s ease-in-out infinite;
+      }
+      .bay-tab.pulse-blocked {
+        border-color: rgba(230,138,138,0.9);
+        animation: tabPulseBlocked 0.7s ease-in-out infinite;
+      }
+      .bay-tab.pulse-prep {
+        border-color: rgba(230,184,119,0.85);
+        animation: tabPulsePrep 1.1s ease-in-out infinite;
+      }
+      @keyframes tabPulseAction {
+        0%, 100% { box-shadow: 0 3px 10px rgba(0,0,0,0.32), 0 0 0 0 rgba(134,214,154,0.5); }
+        50% { box-shadow: 0 3px 10px rgba(0,0,0,0.32), 0 0 0 5px rgba(134,214,154,0.0); }
+      }
+      @keyframes tabPulseBlocked {
+        0%, 100% { box-shadow: 0 3px 10px rgba(0,0,0,0.32), 0 0 0 0 rgba(230,138,138,0.55); }
+        50% { box-shadow: 0 3px 10px rgba(0,0,0,0.32), 0 0 0 5px rgba(230,138,138,0.0); }
+      }
+      @keyframes tabPulsePrep {
+        0%, 100% { box-shadow: 0 3px 10px rgba(0,0,0,0.32), 0 0 0 0 rgba(230,184,119,0.5); }
+        50% { box-shadow: 0 3px 10px rgba(0,0,0,0.32), 0 0 0 5px rgba(230,184,119,0.0); }
+      }
+      .bay-tab-dot {
+        width: 9px; height: 9px;
+        border-radius: 50%;
+        background: #6f89a6;
+        box-shadow: 0 0 0 2px rgba(0,0,0,0.28);
+      }
+      .bay-tab-dot.free { background: #86d69a; }
+      .bay-tab-dot.busy {
+        background: #7fb0e6;
+        animation: rushpulse 1.1s steps(2, end) infinite;
+      }
+      .bay-tab-dot.reserved {
+        background: #e6b877;
+        animation: rushpulse 0.6s steps(2, end) infinite;
+      }
+      .bay-tab-dot.waiting {
+        background: #86d69a;
+        animation: rushpulse 0.5s steps(2, end) infinite;
+      }
+
+      /* Single shared floating DETAIL panel — anchored lower-right over the lot
+         so it never covers the lobby/office. Shown only when a bay tab is open.
+         Its bottom edge is lifted above the entire bottom-right fist-bump cluster
+         (label + charge row ≈ 70px tall) so the panel and its interactive area
+         never overlap the fist-bump tap targets. */
+      .bay-detail {
+        position: absolute;
+        right: clamp(150px, 15vw, 188px);
+        bottom: clamp(84px, 11vh, 120px);
+        width: clamp(210px, 20vw, 258px);
+        padding: 11px 13px;
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line-hi);
+        border-radius: 9px;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+        z-index: 130;
+        pointer-events: auto;
+        opacity: 0;
+        transform: translateY(6px);
+        display: none;
+      }
+      .bay-detail.open {
+        display: block;
+        opacity: 1;
+        transform: translateY(0);
+        animation: bayDetailIn 0.12s steps(3, end);
+      }
+      @keyframes bayDetailIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .bay-detail.active { border-color: var(--svc-line-hi); }
+      .bay-detail.needs-action {
+        border-color: rgba(134,214,154,0.7);
+        box-shadow: 0 6px 20px rgba(0,0,0,0.5), 0 0 0 1px rgba(134,214,154,0.35) inset;
+      }
+      .bay-detail-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 7px;
+      }
+      .bay-detail-name {
+        font-family: var(--pixel);
+        font-size: clamp(10px, 0.9vw, 13px);
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        color: #fff;
+      }
+      .bay-detail-close {
+        margin-left: auto;
+        font-family: var(--pixel);
+        font-size: clamp(9px, 0.8vw, 12px);
+        font-weight: 700;
+        color: var(--muted);
+        cursor: pointer;
+        padding: 0 2px;
+      }
+      .bay-detail-close:hover, .bay-detail-close:focus-visible { color: #fff; outline: none; }
+      @keyframes rushpulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.4; }
+      }
+      .bay-panel-clock {
+        font-family: var(--pixel);
+        font-size: clamp(8px, 0.66vw, 11px);
+        font-weight: 700;
+        color: var(--status-boost);
+        margin-left: auto;
+        margin-right: 6px;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: "tnum" 1;
+      }
+      /* TSB acknowledgement-lifecycle status chip — detail-panel counterpart
+         of .bay-card-tsb, shown just under the header when this bay's vehicle
+         is the special TSB car. Hidden entirely for every normal bay. */
+      .bay-detail-tsb {
+        display: none;
+        font-family: var(--ui-font);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        text-align: center;
+        padding: 4px 6px;
+        border-radius: 4px;
+        text-transform: uppercase;
+        margin-bottom: 6px;
+      }
+      .bay-detail-tsb.urgent {
+        display: block;
+        color: #fff8ea;
+        background: rgba(190, 20, 20, 0.85);
+        border: 1px solid rgba(255,140,140,0.6);
+        animation: rushpulse 0.5s steps(2, end) infinite;
+      }
+      .bay-detail-tsb.good {
+        display: block;
+        color: #f2fff6;
+        background: rgba(20, 140, 70, 0.82);
+        border: 1px solid rgba(150,255,190,0.5);
+      }
+      .bay-detail-tsb.claim {
+        display: block;
+        color: #fff0ee;
+        background: rgba(150, 20, 20, 0.82);
+        border: 1px solid rgba(255,140,140,0.5);
+      }
+
+      /* Unified current-action summary (replaces the old UPPER/LOWER rows) */
+      .bay-step {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        border-left: 3px solid var(--svc-steel-hi);
+        padding-left: 6px;
+        margin-bottom: 6px;
+      }
+      .bay-step-num {
+        font-family: var(--pixel);
+        font-size: clamp(6px, 0.5vw, 8px);
+        font-weight: 700;
+        color: var(--status-boost);
+        letter-spacing: 0.5px;
+      }
+      .bay-step-name {
+        font-family: var(--pixel);
+        font-size: clamp(7px, 0.62vw, 10px);
+        font-weight: 700;
+        color: #fff;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bay-step-status {
+        font-family: var(--pixel);
+        font-size: clamp(5px, 0.46vw, 7px);
+        font-weight: 400;
+        color: var(--muted);
+        min-height: 8px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bay-step-status.working { color: var(--status-info); }
+      .bay-step-status.blocked { color: var(--status-caution); font-weight: 700; }
+      .bay-step-status.manager {
+        color: var(--status-success); font-weight: 700;
+        animation: rushpulse 0.9s steps(2, end) infinite;
+      }
+      /* Waiting-reason banner: plain-language "why this step can't advance yet". */
+      .bay-wait {
+        display: none;
+        font-family: var(--pixel);
+        font-size: 9px;
+        line-height: 1.3;
+        color: #08131f;
+        background: var(--status-caution, #f4c542);
+        border: 2px solid #b78a10;
+        padding: 4px 6px;
+        margin: 0 0 6px 0;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+      }
+      /* LEVEL-2 role-action lines: WHO is doing WHAT this step. */
+      .bay-roles {
+        display: block;
+        margin: 0 0 6px 0;
+        border-top: 2px solid var(--hud-border-dim);
+        padding-top: 5px;
+      }
+      .bay-role {
+        display: flex;
+        align-items: baseline;
+        gap: 6px;
+        margin-bottom: 3px;
+        font-family: var(--pixel);
+        font-size: 9px;
+        line-height: 1.3;
+      }
+      .bay-role:last-child { margin-bottom: 0; }
+      .bay-role-tag {
+        flex: 0 0 54px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        color: var(--hud-dim, #7fa8cf);
+      }
+      .bay-role.greeter .bay-role-tag { color: #6fd08c; }
+      .bay-role.hood .bay-role-tag { color: #6fb7f0; }
+      .bay-role.pit .bay-role-tag { color: #e6b96f; }
+      .bay-role.mgr .bay-role-tag { color: var(--status-success, #6fd08c); }
+      .bay-role-act {
+        flex: 1 1 auto;
+        color: var(--hud-text, #dbe9f6);
+      }
+      /* Full SOP workflow tracker inside the detail panel (internal scroll, never
+         overflows the panel or the shop) */
+      .bay-checklist {
+        list-style: none;
+        margin: 0 0 6px 0;
+        padding: 0;
+        display: block;
+        border-top: 2px solid var(--hud-border-dim);
+        padding-top: 5px;
+        max-height: clamp(120px, 26vh, 260px);
+        overflow-y: auto;
+        scrollbar-width: thin;
+      }
+      .bay-checklist::-webkit-scrollbar { width: 6px; }
+      .bay-checklist::-webkit-scrollbar-thumb { background: #2a4b6e; border-radius: 0; }
+      .chk {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-family: var(--pixel);
+        font-size: clamp(6px, 0.54vw, 8px);
+        font-weight: 400;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .chk-no {
+        min-width: 14px;
+        text-align: right;
+        color: #6d8098;
+        font-size: clamp(5px, 0.46vw, 7px);
+      }
+      .chk.active .chk-no { color: var(--status-boost); }
+      .chk.done .chk-no { color: var(--status-money); }
+      .chk-mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 12px;
+        min-width: 12px;
+        text-align: center;
+        font-size: clamp(7px, 0.56vw, 9px);
+      }
+      .chk.pending { color: #6d8098; opacity: 0.7; }
+      .chk.active {
+        color: var(--status-boost);
+        font-weight: 700;
+        text-shadow: 0 0 4px rgba(255,210,63,0.4);
+      }
+      .chk.active .chk-mark { color: var(--status-boost); animation: rushpulse 0.7s steps(2,end) infinite; }
+      .chk.done { color: var(--status-money); }
+      .chk.done .chk-mark { color: var(--status-money); }
+      .chk.awaiting {
+        color: var(--status-success);
+        font-weight: 700;
+        text-shadow: 0 0 4px rgba(125,255,163,0.45);
+      }
+      .chk.awaiting .chk-mark { color: var(--status-success); animation: rushpulse 0.5s steps(2,end) infinite; }
+      .chk.blocked {
+        color: var(--status-caution);
+        font-weight: 700;
+        opacity: 0.9;
+        text-shadow: 0 0 4px rgba(242,163,90,0.35);
+      }
+      .chk.blocked .chk-mark { color: var(--status-caution); }
+      .bay-panel-meter {
+        height: 8px;
+        border-radius: 4px;
+        background: rgba(0,0,0,0.4);
+        border: 1px solid var(--svc-line);
+        overflow: hidden;
+        margin-bottom: 6px;
+      }
+      .bay-panel-fill {
+        height: 100%;
+        width: 0%;
+        background: var(--svc-steel-hi);
+        transition: width 0.2s ease;
+      }
+      .bay-panel-foot {
+        display: flex;
+        justify-content: space-between;
+        font-family: var(--pixel);
+        font-size: clamp(6px, 0.56vw, 9px);
+        font-weight: 400;
+        color: var(--muted);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        font-feature-settings: "tnum" 1;
+      }
+
+      /* Compact customer notification card — docked on the right, directly
+         beneath the bay-status-panel stack (outside the shop footprint). It is
+         small, one/two lines, and never spans the play area. */
+      .dispatch-prompt {
+        position: absolute;
+        right: clamp(8px, 1vw, 16px);
+        top: clamp(96px, 13vh, 140px);
+        transform: translate(0, 8px);
+        /* Docked upper-right, below the top HUD and clear of the bay tab strip
+           and the lower-right detail panel / fist bumps. */
+        width: clamp(150px, 15vw, 200px);
+        max-height: 88px;
+        box-sizing: border-box;
+        padding: 9px 12px;
+        border-radius: 0;
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.75vw, 12px);
+        font-weight: 500;
+        line-height: 1.3;
+        letter-spacing: 0.4px;
+        color: var(--svc-ink);
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line-hi);
+        border-radius: 9px;
+        box-shadow: 0 5px 16px rgba(0,0,0,0.42);
+        white-space: normal;
+        overflow: hidden;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.14s ease, transform 0.14s ease;
+        z-index: 110;
+      }
+      .dispatch-prompt.show { opacity: 1; transform: translate(0, 0); }
+      .dispatch-prompt.hint { border-color: var(--svc-line-hi); }
+      .dispatch-prompt.active {
+        color: #d7f3df;
+        border-color: rgba(134,214,154,0.75);
+        box-shadow: 0 5px 16px rgba(0,0,0,0.42), 0 0 0 1px rgba(134,214,154,0.3) inset;
+      }
+      .dispatch-prompt.warn {
+        color: #ffe6b3;
+        border-color: rgba(230,184,119,0.8);
+        box-shadow: 0 5px 16px rgba(0,0,0,0.42), 0 0 0 1px rgba(230,184,119,0.3) inset;
+      }
+
+      /* EXIT VEHICLE button — reference-matched arcade panel. PRESENTATION ONLY;
+         the button element, listeners, visibility toggling, and exit methods
+         live in CampaignScene and are unchanged. Border/clip/glow here. */
+      .exit-veh-btn {
+        border: 2px solid var(--status-info);
+        clip-path: polygon(
+          14px 0, calc(100% - 14px) 0, 100% 50%, calc(100% - 14px) 100%,
+          14px 100%, 0 50%
+        );
+        box-shadow: inset 0 0 22px rgba(24,104,151,0.30), 0 0 20px rgba(124,236,255,0.28), 0 6px 16px rgba(0,0,0,0.4);
+        transition: box-shadow 0.12s ease, filter 0.12s ease;
+      }
+      .exit-veh-btn:hover {
+        filter: brightness(1.12);
+        box-shadow: inset 0 0 22px rgba(24,104,151,0.35), 0 0 26px rgba(124,236,255,0.45), 0 6px 16px rgba(0,0,0,0.4);
+      }
+      .exit-veh-btn:active { filter: brightness(0.95); box-shadow: inset 0 0 22px rgba(24,104,151,0.4), 0 0 12px rgba(124,236,255,0.2); }
+      .exit-veh-title {
+        display: block;
+        font-family: var(--ui-font);
+        font-weight: 700;
+        font-size: 24px;
+        letter-spacing: 2px;
+        color: #ffffff;
+        text-shadow: 0 2px 0 #020810, 0 0 10px rgba(90,220,255,0.35);
+      }
+      .exit-veh-arrow { color: var(--cyan-hi); }
+      .exit-veh-sub {
+        display: block;
+        margin-top: 4px;
+        font-family: var(--ui-font);
+        font-weight: 500;
+        font-size: 10px;
+        letter-spacing: 2px;
+        color: var(--cyan-label);
+        text-transform: uppercase;
+      }
+
+      /* Fist-bump charges — unobtrusive bottom-right cluster, clear of the lot,
+         bays, and movement controls. */
+      /* ---- TEAM BOOST (Fist Bump) control — premium branded ability ----------
+         Restyled from the old gold/emoji chips into a clean steel-blue/navy
+         charge capsule row that belongs to the service-dashboard family. Custom
+         two-fists SVG glyph, cool light-blue accents, no bright yellow. */
+      .fist-bumps {
+        position: absolute;
+        right: clamp(8px, 1vw, 16px);
+        bottom: clamp(8px, 1.4vh, 18px);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 5px;
+        z-index: 108;
+        pointer-events: none;
+        user-select: none;
+      }
+      /* Manager water inventory — a compact capsule that sits immediately to the
+         LEFT of the Fist Bumps cluster, sharing the same bottom baseline and the
+         same navy/steel HUD family. It reads "[bottle] 0/2". Non-interactive
+         (purely informational); the count is updated live from the numeric
+         manager inventory. It is anchored just clear of the fist cluster so the
+         Fist Bumps never move. */
+      .water-inv {
+        position: absolute;
+        right: clamp(126px, 13vw, 182px);
+        bottom: clamp(8px, 1.4vh, 18px);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 5px;
+        z-index: 108;
+        pointer-events: none;
+        user-select: none;
+      }
+      .water-inv-label {
+        font-family: var(--ui-font);
+        font-size: clamp(8px, 0.66vw, 10px);
+        font-weight: 700;
+        letter-spacing: 1.6px;
+        color: var(--svc-label);
+        text-transform: uppercase;
+        text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+      }
+      .water-inv-chip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        height: clamp(28px, 2.9vw, 36px);
+        padding: 0 clamp(9px, 0.9vw, 12px);
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line);
+        border-radius: 8px;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.32);
+        transition: border-color 0.15s ease, background 0.15s ease;
+      }
+      .water-inv-chip .water-inv-glyph {
+        width: clamp(15px, 1.5vw, 19px);
+        height: clamp(15px, 1.5vw, 19px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #7f97b3;
+        opacity: 0.85;
+        transition: color 0.15s ease, opacity 0.15s ease;
+      }
+      .water-inv-chip .water-inv-glyph svg { width: 100%; height: 100%; }
+      .water-inv-count {
+        font-family: var(--ui-font);
+        font-weight: 800;
+        font-size: clamp(12px, 1.15vw, 15px);
+        letter-spacing: 0.5px;
+        color: #cfe0f2;
+        line-height: 1;
+      }
+      /* Carrying at least one bottle: brighten the icon + count with the cool
+         light-blue accent (matches the ready fist-charge accent). */
+      .water-inv-chip.has-water { border-color: var(--svc-off); }
+      .water-inv-chip.has-water .water-inv-glyph { color: var(--svc-off); opacity: 1; }
+      .water-inv-chip.has-water .water-inv-count { color: #eaf4ff; }
+      /* At capacity: a slightly stronger accent so 2/2 reads as "topped up". */
+      .water-inv-chip.full { border-color: #7fd0ff; }
+      .water-inv-chip.full .water-inv-glyph { color: #9fdcff; }
+      .fist-label {
+        font-family: var(--ui-font);
+        font-size: clamp(8px, 0.66vw, 10px);
+        font-weight: 700;
+        letter-spacing: 1.6px;
+        color: var(--svc-label);
+        text-transform: uppercase;
+        text-shadow: 0 1px 2px rgba(0,0,0,0.4);
+        transition: color 0.15s ease;
+      }
+      /* While a boost is live the label swaps to a bright "BOOST ACTIVE" cue. */
+      .fist-label.boost-active { color: #bfe0ff; }
+      .fist-label.boost-active .fist-label-text::after { content: ""; }
+      /* The icon row is the interactive UI button target. The label above stays
+         non-interactive so only the charge capsules take taps. */
+      .fist-icons { display: flex; gap: 6px; pointer-events: auto; cursor: pointer; }
+      .fist-charge {
+        position: relative;
+        width: clamp(28px, 2.9vw, 36px);
+        height: clamp(28px, 2.9vw, 36px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line);
+        border-radius: 8px;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.32);
+        overflow: hidden;
+        transition: transform 0.06s ease, border-color 0.12s ease, background 0.12s ease;
+      }
+      .fist-icons:hover .fist-charge.ready { transform: translateY(-1px); }
+      .fist-icons:active .fist-charge.ready { transform: translateY(1px); }
+      .fist-glyph {
+        position: relative;
+        z-index: 2;
+        width: clamp(17px, 1.7vw, 22px);
+        height: clamp(13px, 1.3vw, 17px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--svc-label);
+        transition: color 0.12s ease, opacity 0.12s ease;
+      }
+      .fist-glyph svg { width: 100%; height: 100%; display: block; }
+      /* Recharge fill rises from the bottom — cool steel/light-blue "energy". */
+      .fist-fill {
+        position: absolute;
+        left: 0; right: 0; bottom: 0;
+        height: 0%;
+        background: linear-gradient(180deg, rgba(127,176,230,0.55), rgba(92,120,151,0.4));
+        z-index: 1;
+        transition: height 0.12s linear;
+      }
+      /* Quick light-blue punch/pulse ring on the spent charge at activation. */
+      .fist-punch {
+        position: absolute;
+        inset: 0;
+        z-index: 3;
+        border-radius: 8px;
+        pointer-events: none;
+        opacity: 0;
+      }
+      .fist-charge.punch .fist-punch { animation: fistPunchRing 0.5s ease-out 1; }
+      @keyframes fistPunchRing {
+        0%   { opacity: 0.9; box-shadow: 0 0 0 0 rgba(159,194,230,0.7) inset, 0 0 0 0 rgba(159,194,230,0.5); }
+        100% { opacity: 0;   box-shadow: 0 0 0 3px rgba(159,194,230,0.0) inset, 0 0 0 8px rgba(159,194,230,0.0); }
+      }
+      /* READY — lifted steel-blue panel, bright off-white fist, subtle glow. */
+      .fist-charge.ready {
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        border-color: var(--svc-line-hi);
+        animation: fistReadyPulse 2s ease-in-out infinite;
+      }
+      .fist-charge.ready .fist-glyph { color: var(--svc-off); opacity: 1; }
+      @keyframes fistReadyPulse {
+        0%, 100% { box-shadow: 0 2px 6px rgba(0,0,0,0.32), 0 0 0 rgba(159,194,230,0); }
+        50%      { box-shadow: 0 2px 6px rgba(0,0,0,0.32), 0 0 7px rgba(159,194,230,0.45); }
+      }
+      /* CHARGING — dark navy, muted fist, rising steel/light-blue fill. */
+      .fist-charge.charging { border-color: var(--svc-line); }
+      .fist-charge.charging .fist-glyph { color: #7f97b3; opacity: 0.8; }
+      /* EMPTY — dark navy, dimmed fist, subtle border. */
+      .fist-charge.empty { border-color: var(--svc-line); opacity: 0.85; }
+      .fist-charge.empty .fist-glyph { color: #5c7186; opacity: 0.5; }
+      /* Activation reaction on the row: a quick compress-punch (spend feel). */
+      @keyframes fistBumpActivate {
+        0%   { transform: scale(1); }
+        30%  { transform: scale(0.9); }
+        60%  { transform: scale(1.08); }
+        100% { transform: scale(1); }
+      }
+      .fist-icons.bump-activate { animation: fistBumpActivate 0.34s ease-out 1; }
+
+      /* End-of-day summary */
+      .summary-backdrop {
+        position: absolute; inset: 0;
+        background: rgba(4,9,16,0.82);
+        display: flex; align-items: center; justify-content: center;
+        z-index: 130;
+        opacity: 0; pointer-events: none;
+        transition: opacity 0.25s;
+      }
+      .summary-backdrop.open { opacity: 1; pointer-events: auto; }
+      .summary-panel {
+        width: min(380px, 88vw);
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line-hi);
+        border-radius: 14px;
+        padding: clamp(20px, 3vw, 32px);
+        text-align: center;
+        box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+      }
+      .summary-eyebrow {
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.85vw, 12px);
+        font-weight: 700;
+        letter-spacing: 1.4px;
+        color: var(--svc-label);
+        text-transform: uppercase;
+      }
+      .summary-grade {
+        font-family: var(--ui-font);
+        font-size: clamp(50px, 8vw, 80px);
+        font-weight: 800;
+        line-height: 1.05;
+        margin: 8px 0 14px;
+        color: var(--svc-off);
+        text-shadow: 0 3px 8px rgba(0,0,0,0.45);
+      }
+      .summary-grade.grade-s { color: #ffd23f; }
+      .summary-grade.grade-a { color: #4be08a; }
+      .summary-grade.grade-b { color: #6ec8ff; }
+      .summary-grade.grade-c { color: #d7dade; }
+      .summary-grade.grade-d { color: #ffb056; }
+      .summary-grade.grade-f { color: #ff6b6b; }
+      .summary-stats {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin: 4px 0 20px;
+      }
+      .summary-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 11px 14px;
+        background: rgba(92,120,151,0.12);
+        border: 1px solid var(--svc-line);
+        border-radius: 8px;
+        font-family: var(--ui-font);
+        font-size: clamp(9px, 0.82vw, 12px);
+        font-weight: 600;
+      }
+      .summary-row span:first-child { color: var(--svc-label); }
+      .summary-row span:last-child { color: var(--svc-off); font-weight: 700; }
+      .summary-note {
+        margin: -4px 0 16px;
+        text-align: center;
+        font-size: clamp(11px, 1vw, 13px);
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: var(--accent, #5aa9e6);
+      }
+      .summary-row.earn span:last-child { color: #7ee081; }
+      .hud-val.money { color: #7ee081; }
+
+      /* Game over screen (reuses the summary panel, somber red treatment) */
+      .summary-backdrop.gameover { background: rgba(10,4,4,0.86); }
+      .summary-backdrop.gameover .summary-panel {
+        border-color: rgba(255,107,107,0.35);
+        box-shadow: 0 24px 60px rgba(0,0,0,0.6), 0 0 40px rgba(214,60,60,0.12);
+      }
+      .summary-eyebrow.bad { color: #ff8a8a; }
+      .gameover-title {
+        font-size: clamp(38px, 6.5vw, 60px);
+        font-weight: 900;
+        line-height: 1.05;
+        margin: 4px 0 8px;
+        letter-spacing: 1px;
+        color: #ff6b6b;
+        text-shadow: 0 4px 22px rgba(214,60,60,0.4);
+      }
+      .score-result {
+        margin: 2px 0 12px;
+        font-size: clamp(13px, 1.25vw, 16px);
+        font-weight: 900;
+        letter-spacing: 0.03em;
+        color: #cdd6e2;
+      }
+      .score-result.best {
+        color: #ffd23f;
+        text-shadow: 0 0 16px rgba(255,210,63,0.35);
+      }
+
+      .scores-modal-title {
+        font-size: clamp(30px, 5vw, 46px);
+        font-weight: 900;
+        line-height: 1.05;
+        margin: 4px 0 12px;
+        letter-spacing: 1px;
+        color: var(--sky-bright);
+        text-shadow: 0 4px 18px rgba(0,0,0,0.4);
+      }
+
+      /* Leaderboard (game over + title modal) */
+      .leaderboard {
+        margin: 4px 0 16px;
+        padding: 12px 14px;
+        background: rgba(9,20,38,0.7);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        text-align: left;
+      }
+      .leaderboard-title {
+        font-size: clamp(11px, 1vw, 13px);
+        font-weight: 900;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+        margin-bottom: 8px;
+        text-align: center;
+      }
+      .leaderboard-list {
+        list-style: none;
+        margin: 0; padding: 0;
+        display: flex; flex-direction: column; gap: 5px;
+        max-height: 232px; overflow-y: auto;
+      }
+      .leaderboard-row {
+        display: grid;
+        grid-template-columns: 26px auto 1fr;
+        align-items: baseline;
+        gap: 10px;
+        padding: 7px 11px;
+        background: rgba(19,41,75,0.55);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        font-size: clamp(11px, 1.05vw, 14px);
+        font-weight: 700;
+      }
+      .leaderboard-row.you {
+        border-color: rgba(255,210,63,0.6);
+        background: rgba(60,52,20,0.55);
+      }
+      .lb-rank { color: var(--muted); font-weight: 900; text-align: center; }
+      .leaderboard-row:nth-child(1) .lb-rank { color: #ffd23f; }
+      .leaderboard-row:nth-child(2) .lb-rank { color: #d7dade; }
+      .leaderboard-row:nth-child(3) .lb-rank { color: #ffb056; }
+      .lb-score { color: #7ee081; font-weight: 900; }
+      .lb-meta { color: var(--muted); font-weight: 700; text-align: right; font-size: 0.92em; }
+      .leaderboard-empty {
+        padding: 12px; text-align: center; color: var(--muted);
+        font-size: clamp(11px, 1vw, 13px); font-weight: 700;
+      }
+
+      /* Upgrade shop (end-of-day) */
+      .upgrade-shop {
+        margin: 4px 0 14px;
+        padding: 12px 14px;
+        background: rgba(9,20,38,0.7);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+      }
+      .upgrade-shop-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        margin-bottom: 10px;
+      }
+      .upgrade-shop-title {
+        font-size: clamp(11px, 1vw, 13px);
+        font-weight: 900;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+      }
+      .upgrade-bank { font-size: clamp(11px, 1vw, 13px); font-weight: 700; color: #cdd6e2; }
+      .upgrade-bank b.money { color: #7ee081; }
+      .upgrade-list { display: flex; flex-direction: column; gap: 8px; }
+      .upgrade-card {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 12px;
+        background: rgba(19,41,75,0.55);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        transition: border-color 0.15s ease, opacity 0.15s ease;
+      }
+      .upgrade-card.maxed { border-color: rgba(126,224,129,0.5); }
+      .upgrade-info { flex: 1; text-align: left; min-width: 0; }
+      .upgrade-name { font-size: clamp(13px, 1.15vw, 15px); font-weight: 900; color: #fff; }
+      .upgrade-blurb {
+        font-size: clamp(10px, 0.95vw, 12px);
+        color: var(--muted);
+        margin: 2px 0 4px;
+        line-height: 1.3;
+      }
+      .upgrade-meta { font-size: clamp(10px, 0.95vw, 12px); font-weight: 700; color: var(--accent, #5aa9e6); }
+      .upgrade-buy {
+        flex: none;
+        padding: 9px 16px;
+        border: none;
+        border-radius: 8px;
+        background: linear-gradient(180deg, #2e8f4e, #1f6f3b);
+        color: #fff;
+        font-weight: 900;
+        font-size: clamp(12px, 1.05vw, 14px);
+        letter-spacing: 0.02em;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: filter 0.12s ease, transform 0.08s ease;
+      }
+      .upgrade-buy:hover:not(:disabled) { filter: brightness(1.12); }
+      .upgrade-buy:active:not(:disabled) { transform: translateY(1px); }
+      .upgrade-buy:disabled { opacity: 0.5; cursor: default; }
+      .upgrade-card.maxed .upgrade-buy {
+        background: linear-gradient(180deg, #3a5a7a, #2a4560);
+      }
+
+      /* Pause menu */
+      .pause-backdrop {
+        position: absolute; inset: 0;
+        background: rgba(6,16,30,0.74);
+        display: flex; align-items: center; justify-content: center;
+        z-index: 120;
+        opacity: 0; pointer-events: none;
+        transition: opacity 0.2s;
+      }
+      .pause-backdrop.open { opacity: 1; pointer-events: auto; }
+      .pause-panel {
+        width: min(320px, 84vw);
+        background: linear-gradient(180deg, var(--svc-navy-2), var(--svc-navy));
+        border: 1px solid var(--svc-line-hi);
+        border-radius: 14px;
+        padding: 26px 22px;
+        display: flex; flex-direction: column; gap: 12px;
+        box-shadow: 0 20px 50px rgba(0,0,0,0.55);
+      }
+      .pause-title {
+        text-align: center; font-family: var(--ui-font); font-weight: 800; font-size: 24px;
+        letter-spacing: 2px; color: var(--svc-off); margin-bottom: 8px;
+        text-shadow: 0 2px 4px rgba(0,0,0,0.4);
+      }
+      /* Shared button family for pause + summary/game-over overlays: a primary
+         steel-blue filled button and a `.ghost` dark-navy secondary button. */
+      .pause-btn {
+        display: flex; align-items: center; justify-content: center; gap: 8px;
+        padding: 14px; border-radius: 9px;
+        border: 1px solid var(--svc-line-hi); cursor: pointer;
+        font-family: var(--ui-font); font-weight: 700; font-size: 13px;
+        letter-spacing: 1px; text-transform: uppercase;
+        color: var(--svc-off);
+        background: linear-gradient(180deg, var(--svc-steel), var(--svc-steel-2));
+        box-shadow: 0 3px 10px rgba(0,0,0,0.3);
+        transition: background 0.12s, border-color 0.12s, transform 0.06s;
+      }
+      .pause-btn:hover, .pause-btn:focus-visible {
+        background: linear-gradient(180deg, var(--svc-steel-hi), var(--svc-steel));
+        border-color: var(--svc-line-hi); outline: none;
+      }
+      .pause-btn:active { transform: translateY(1px); }
+      .pause-btn .btn-ico { width: 16px; height: 16px; display: inline-flex; }
+      .pause-btn .btn-ico svg { width: 100%; height: 100%; display: block; }
+      .pause-btn.ghost {
+        background: var(--svc-navy-2); color: var(--svc-ink); border: 1px solid var(--svc-line);
+      }
+      .pause-btn.ghost:hover {
+        background: linear-gradient(180deg, var(--svc-steel-2), var(--svc-navy-2));
+        border-color: var(--svc-line-hi); color: var(--svc-off);
+      }
+
+      /* ===================== RESPONSIVE ===================== */
+      /* Short screens: keep everything visible, tighten vertical rhythm */
+      @media (max-height: 560px) {
+        .menu-center { gap: clamp(16px, 2.5vh, 28px); }
+        .nav-card { padding: 14px 18px; }
+        .nav-desc { display: none; }
+      }
+    </style>
+  
+<style>
+    #rosebud-exported-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #000;
+        opacity: 1;
+        transition: opacity 500ms ease-in-out;
+    }
+
+    #rosebud-exported-splash.is-hiding {
+        opacity: 0;
+    }
+
+    #rosebud-exported-splash .rosebud-exported-splash__content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 20px;
+        text-align: center;
+        color: #fff;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+
+    #rosebud-exported-splash .rosebud-exported-splash__logo {
+        width: 100px;
+        height: 100px;
+        animation: rosebud-exported-splash-breathe 2.4s ease-in-out infinite;
+    }
+
+    #rosebud-exported-splash .rosebud-exported-splash__text {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 16px;
+        line-height: 1.25;
+        letter-spacing: 0.06em;
+    }
+
+    #rosebud-exported-splash .rosebud-exported-splash__text strong {
+        font-weight: 700;
+    }
+
+    #rosebud-exported-splash .rosebud-exported-splash__text span:last-child {
+        opacity: 0.88;
+    }
+
+    @keyframes rosebud-exported-splash-breathe {
+        0%,
+        100% {
+            transform: scale(1);
+        }
+        50% {
+            transform: scale(1.05);
+        }
+    }
+</style></head>
+  <body>
+<div id="rosebud-exported-splash" aria-live="polite">
+    <div class="rosebud-exported-splash__content">
+        <img
+            class="rosebud-exported-splash__logo"
+            src="__rosebud/rosebud-icon.png"
+            alt="Rosebud Logo"
+            width="100"
+            height="100"
+        />
+        <div class="rosebud-exported-splash__text" aria-label="Rosebud.AI Make Games">
+            <strong>Rosebud.AI</strong>
+            <span>Make Games</span>
+        </div>
+    </div>
+</div>
+    <div id="game-container">
+      <canvas id="game-canvas"></canvas>
+      <div id="ui-layer"></div>
+    </div>
+    <script type="module" src="main.js"></script>
+    <script src="https://storage.googleapis.com/rosebud_staticfiles/ChatManager.js"></script>
+    <script src="https://storage.googleapis.com/rosebud_staticfiles/ImageGenerator.js"></script>
+    <script src="https://storage.googleapis.com/rosebud_staticfiles/ProgressLogger.js"></script>
+    <script src="https://storage.googleapis.com/rosebud_staticfiles/OGP.js"></script>
+  
+<script>
+    (() => {
+        const splashRoot = document.getElementById('rosebud-exported-splash');
+        if (!splashRoot) return;
+
+        let isReady = false;
+        let isMinimumVisibleTimeElapsed = false;
+        let isHidden = false;
+
+        const maybeHideSplash = () => {
+            if (isHidden || !isReady || !isMinimumVisibleTimeElapsed) return;
+
+            isHidden = true;
+            splashRoot.classList.add('is-hiding');
+            window.setTimeout(() => splashRoot.remove(), 500);
+        };
+
+        const markReady = () => {
+            isReady = true;
+            maybeHideSplash();
+        };
+
+        window.setTimeout(() => {
+            isMinimumVisibleTimeElapsed = true;
+            maybeHideSplash();
+        }, 1000);
+
+        if (document.readyState === 'complete') {
+            markReady();
+        } else {
+            window.addEventListener('load', markReady, { once: true });
+        }
+
+        
+    })();
+</script></body>
+</html>

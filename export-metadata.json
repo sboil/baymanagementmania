@@ -1,0 +1,16 @@
+{
+  "name": "SB EXP",
+  "revisionLabel": "Implement Area Manager pathing, navy uniform, and roaming logic",
+  "description": "Create a top-down 2D pixel-art game titled “SB Experience Showdown,” inspired visually by Pokémon Gold/Silver. The initial build should focus on UI and scene/state flow: a title screen with a game logo and buttons for Campaign, Custom Game, Training, Settings, and Credits. When Campaign is selected, load a prototype map of a modern quick-lube shop containing three empty service bays, a parking lot, lobby, office, storage room, and break room. Implement smooth WASD movement, camera follow, collision, room transitions, and a simple HUD with placeholder values for Time, Cars, Staff, and Alerts. Do not add customers, vehicles, or scoring yet. Keep the code modular to support future expansion, and match the color scheme and font style in the visuals.",
+  "mode": "Universal",
+  "exportDate": "2026-08-13T04:26:42.906Z",
+  "rosebudBuiltInSplash": {
+    "present": true,
+    "version": 1
+  },
+  "assetCount": 260,
+  "assetTypes": [
+    "image",
+    "audio"
+  ]
+}
